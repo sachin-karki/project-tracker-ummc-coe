@@ -1,0 +1,1590 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Deliverables tracker (prototype) – UMMC Telehealth Center of Excellence</title>
+<!--
+  Deliverables tracker, prototype
+  ---------------------------------------------------------------------------
+  One self-contained file: styles, data, and script. No network requests.
+
+  Structure (for the production build)
+    DATA        JSON in <script id="tracker-data">, generated from the Zotero
+                export by build_data.py. Each record = one deliverable.
+    STATE       one object (see `state` below): current view + filters.
+    VIEWS       renderProjects, renderDeliverables, renderSummary, renderQuality.
+                Every view reads the same filtered set, so numbers always agree.
+    DETAIL      openDrawer(key) shows one record in full.
+
+  Visual language
+    Square = journal article, diamond = book chapter,
+    filled circle = oral / panel talk, ring = poster.
+    Blue = publications, amber = presentations.
+-->
+<style>
+/*__FONTS__*/
+
+:root {
+  --page: #f1f3f2;
+  --sheet: #ffffff;
+  --ink: #17212c;
+  --ink-2: #485463;
+  --ink-3: #646e79;
+  --rule: #e3e7ea;
+  --rule-2: #cfd5db;
+  --band: #f7f9f9;
+  --hover: rgba(23, 33, 44, 0.035);
+  --wash: #f7f8f8;
+  --pub: #2b5797;
+  --pres: #c27c12;
+  --hl: #fbe9a6;
+  --scrim: rgba(18, 26, 34, 0.32);
+  --shadow: 0 18px 48px rgba(18, 26, 34, 0.18), 0 2px 6px rgba(18, 26, 34, 0.08);
+  --sans: "Public Sans", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --serif: "Source Serif 4", "Iowan Old Style", "Palatino Linotype", Georgia, serif;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --page: #0e1318;
+    --sheet: #151b21;
+    --ink: #e4e8ec;
+    --ink-2: #a9b3be;
+    --ink-3: #87929e;
+    --rule: #242c34;
+    --rule-2: #36414c;
+    --band: #182027;
+    --hover: rgba(228, 232, 236, 0.04);
+    --wash: #19212a;
+    --pub: #5b8fd9;
+    --pres: #c07f1e;
+    --hl: #5a4910;
+    --scrim: rgba(0, 0, 0, 0.5);
+    --shadow: 0 18px 48px rgba(0, 0, 0, 0.5);
+    color-scheme: dark;
+  }
+}
+
+* { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+body {
+  margin: 0;
+  background: var(--page);
+  color: var(--ink);
+  font: 400 14px/1.45 var(--sans);
+  font-feature-settings: "kern" 1;
+  -webkit-font-smoothing: antialiased;
+}
+button, input, select { font: inherit; color: inherit; }
+button { cursor: pointer; }
+:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; border-radius: 3px; }
+.vh { position: absolute !important; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.num, .tnum { font-variant-numeric: tabular-nums; }
+mark { background: var(--hl); color: inherit; border-radius: 2px; padding: 0 1px; }
+
+.wrap { max-width: 1320px; margin: 0 auto; padding: 30px 32px 72px; }
+
+/* ---------- header ---------- */
+.top h1 {
+  margin: 0;
+  font-size: 28px; line-height: 1.15; font-weight: 650; letter-spacing: -0.015em;
+}
+.top .sub { margin: 6px 0 0; color: var(--ink-2); max-width: 72ch; }
+
+/* ---------- tabs ---------- */
+.tabs { display: flex; gap: 30px; margin-top: 22px; border-bottom: 1px solid var(--rule-2); overflow-x: auto; scrollbar-width: none; }
+.tab {
+  position: relative; flex: none;
+  appearance: none; background: none; border: 0; padding: 10px 0 12px;
+  font-weight: 550; color: var(--ink-2);
+}
+.tab:hover { color: var(--ink); }
+.tab[aria-selected="true"] { color: var(--ink); }
+.tab[aria-selected="true"]::after {
+  content: ""; position: absolute; left: 0; right: 0; bottom: -1px; height: 2px; background: var(--ink);
+}
+.tab .n { margin-left: 6px; font-weight: 400; color: var(--ink-3); font-variant-numeric: tabular-nums; }
+
+/* ---------- filters ---------- */
+.controls { padding-top: 16px; }
+.controls[hidden] { display: none; }
+.filters { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 22px; }
+.search { position: relative; flex: 1 1 260px; max-width: 380px; }
+.search input {
+  width: 100%; height: 36px; padding: 0 34px 0 34px;
+  border: 1px solid var(--rule-2); border-radius: 7px; background: var(--sheet);
+}
+.search input::placeholder { color: var(--ink-3); }
+.search svg { position: absolute; left: 11px; top: 11px; width: 14px; height: 14px; color: var(--ink-3); }
+.search kbd {
+  position: absolute; right: 9px; top: 8px; min-width: 18px; height: 20px; padding: 0 5px;
+  border: 1px solid var(--rule-2); border-radius: 4px; font: 500 11.5px/18px var(--sans); color: var(--ink-3); text-align: center;
+}
+.search input:focus + kbd, .search input:not(:placeholder-shown) + kbd { display: none; }
+.field { display: inline-flex; align-items: center; gap: 8px; color: var(--ink-2); }
+.field select {
+  height: 34px; padding: 0 28px 0 10px; border: 1px solid var(--rule-2); border-radius: 7px;
+  background: var(--sheet) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' fill='none'%3E%3Cpath d='M1 1l4 4 4-4' stroke='%2369747f' stroke-width='1.4'/%3E%3C/svg%3E") no-repeat right 10px center;
+  appearance: none; color: var(--ink); max-width: 230px;
+}
+.field .to { color: var(--ink-3); }
+.chip {
+  display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 6px 0 11px;
+  border: 1px solid var(--rule-2); border-radius: 15px; background: var(--sheet); color: var(--ink);
+}
+.chip b { font-weight: 600; }
+.chip button { appearance: none; border: 0; background: none; width: 20px; height: 20px; border-radius: 10px; color: var(--ink-2); line-height: 1; }
+.chip button:hover { background: var(--hover); color: var(--ink); }
+.linkbtn { appearance: none; background: none; border: 0; padding: 0; color: var(--ink-2); text-decoration: underline; text-underline-offset: 3px; text-decoration-color: var(--rule-2); }
+.linkbtn:hover { color: var(--ink); text-decoration-color: currentColor; }
+
+/* type toggles: the legend, the summary, and the filter in one */
+.types { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 34px; padding: 22px 0 20px; }
+.type {
+  appearance: none; background: none; border: 0; padding: 2px 0;
+  display: inline-flex; align-items: baseline; gap: 9px; text-align: left;
+}
+.type .mk { position: relative; top: -2px; }
+.type .count { font-size: 24px; line-height: 1; font-weight: 620; letter-spacing: -0.02em; }
+.type .lab { color: var(--ink-2); }
+.type .lab small { display: block; font-size: 12.5px; color: var(--ink-3); margin-top: 1px; }
+.type:hover .lab { color: var(--ink); }
+.type[aria-pressed="false"] .count, .type[aria-pressed="false"] .lab, .type[aria-pressed="false"] .lab small { color: var(--ink-3); }
+.type[aria-pressed="false"] .count { text-decoration: line-through; text-decoration-thickness: 1.5px; }
+.type[aria-pressed="false"] .mk { background: transparent; box-shadow: inset 0 0 0 1.5px var(--ink-3); }
+.types .hint { color: var(--ink-3); font-size: 12.5px; align-self: center; }
+
+/* ---------- marks ---------- */
+.mk { display: inline-block; flex: none; width: 9px; height: 9px; }
+.mk-article { background: var(--pub); border-radius: 1.5px; }
+.mk-chapter { background: var(--pub); border-radius: 1px; transform: rotate(45deg) scale(0.86); }
+.mk-oral, .mk-panel, .mk-unspecified { background: var(--pres); border-radius: 50%; }
+.mk-poster { border-radius: 50%; box-shadow: inset 0 0 0 2px var(--pres); background: var(--sheet); }
+.mk.big { width: 11px; height: 11px; }
+
+/* ---------- sheet ---------- */
+.sheet { background: var(--sheet); border: 1px solid var(--rule); border-radius: 10px; }
+.view[hidden] { display: none; }
+.toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 20px; margin-bottom: 12px; }
+.toolbar .left { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 18px; }
+.toolbar .note { color: var(--ink-2); font-size: 13px; max-width: 78ch; }
+.toolbar .right { display: flex; align-items: center; gap: 16px; }
+.btn {
+  appearance: none; height: 34px; padding: 0 13px; border-radius: 7px;
+  border: 1px solid var(--rule-2); background: var(--sheet); font-weight: 550;
+}
+.btn:hover { border-color: var(--ink-3); }
+.btn svg { width: 14px; height: 14px; vertical-align: -2px; margin-right: 6px; }
+.empty { padding: 48px 24px; text-align: center; color: var(--ink-2); }
+.empty p { margin: 0 0 12px; }
+
+/* ---------- projects ledger ---------- */
+.ledger { --cols: minmax(210px, 300px) repeat(8, minmax(44px, 1fr)) 50px 92px 104px 84px; overflow: hidden; }
+.lgrid { display: grid; grid-template-columns: var(--cols); align-items: stretch; }
+.lgrid > * { min-width: 0; }
+.yc { display: flex; flex-wrap: wrap; align-content: center; justify-content: center; gap: 3px; padding: 9px 6px; }
+.yc.band { background: var(--band); }
+.yc.nd { border-left: 1px solid var(--rule); }
+.cnum { padding: 0 14px; display: flex; align-items: center; justify-content: flex-end; font-variant-numeric: tabular-nums; }
+.cnum.zero { color: var(--ink-3); }
+.clatest { padding: 0 16px 0 10px; display: flex; align-items: center; justify-content: flex-end; color: var(--ink-2); font-size: 13px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+
+.lhist { border-bottom: 1px solid var(--rule); }
+.lhist .lkey { padding: 16px 16px 10px 20px; align-self: end; color: var(--ink-2); font-size: 12.5px; }
+.lhist .lkey h2 { margin: 0 0 8px; font-size: 13px; font-weight: 600; color: var(--ink); }
+.lhist .lkey ul { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: auto auto; gap: 3px 14px; justify-content: start; }
+.lhist .lkey li { display: flex; align-items: center; gap: 7px; white-space: nowrap; }
+.hcol { position: relative; display: flex; flex-direction: column; justify-content: flex-end; align-items: center; padding: 14px 0 0; height: 112px; outline-offset: -2px; }
+.hcol .tot { font-size: 11.5px; color: var(--ink-2); font-variant-numeric: tabular-nums; margin-bottom: 3px; }
+.hcol .stack { display: flex; flex-direction: column; gap: 2px; width: 16px; }
+.hcol .seg { width: 100%; }
+.hcol .seg:first-child { border-radius: 3px 3px 0 0; }
+.hcol .seg.pres { background: var(--pres); }
+.hcol .seg.pub { background: var(--pub); }
+.hcol .stack .seg:only-child { border-radius: 3px 3px 0 0; }
+.hcol.band { background: var(--band); }
+.hcol.nd { border-left: 1px solid var(--rule); }
+.hcol:hover .stack, .hcol:focus-visible .stack { filter: brightness(1.08); }
+.hcol .base { position: absolute; left: 6px; right: 6px; bottom: 0; height: 1px; background: var(--rule-2); }
+
+.lhead { border-bottom: 1px solid var(--rule); color: var(--ink-2); font-size: 12.5px; }
+.lhead > * { padding: 8px 7px; display: flex; align-items: center; }
+.lhead > :first-child { padding-left: 20px; }
+.lhead .yl { justify-content: center; font-variant-numeric: tabular-nums; }
+.lhead .yl.band { background: var(--band); }
+.lhead .yl.nd { border-left: 1px solid var(--rule); }
+.lhead .r { justify-content: flex-end; padding-right: 14px; }
+.lhead .r:last-child { padding-right: 16px; }
+
+.lgroup { border-top: 1px solid var(--rule-2); background: var(--sheet); }
+.lgroup:first-child { border-top: 0; }
+.lgroup .gname { grid-column: 1 / span 10; padding: 20px 16px 6px 20px; font-weight: 620; font-size: 13px; color: var(--ink); }
+.lgroup .gname span { font-weight: 400; color: var(--ink-3); margin-left: 8px; }
+.lgroup .cnum, .lgroup .clatest { align-items: flex-end; padding-bottom: 7px; color: var(--ink-3); font-size: 12.5px; }
+
+.lrow { border-top: 1px solid var(--rule); position: relative; }
+.lgroup + .lrow { border-top: 0; }
+.lrow:hover { background: var(--hover); }
+.lrow:hover .yc.band { background: color-mix(in srgb, var(--band) 70%, var(--ink) 3%); }
+.lname {
+  appearance: none; background: none; border: 0; text-align: left;
+  display: flex; align-items: flex-start; gap: 10px; padding: 11px 12px 11px 20px; min-height: 46px; width: 100%;
+}
+.lname .chev { flex: none; width: 8px; height: 8px; margin-top: 6px; border-right: 1.5px solid var(--ink-3); border-bottom: 1.5px solid var(--ink-3); transform: rotate(-45deg); transition: transform .16s ease; }
+.lname[aria-expanded="true"] .chev { transform: rotate(45deg); margin-top: 4px; }
+.lname .pn { font-weight: 540; font-size: 14.5px; line-height: 1.35; }
+.lname .pa { display: block; font-size: 12.5px; color: var(--ink-3); margin-top: 1px; }
+.lname:hover .pn { text-decoration: underline; text-underline-offset: 3px; text-decoration-color: var(--rule-2); }
+.lrow.open { background: var(--wash); }
+.lrow .mk { cursor: pointer; transition: transform .12s ease; }
+.lrow .mk:hover, .lrow .mk.lit { transform: scale(1.3); box-shadow: 0 0 0 2px var(--sheet), 0 0 0 3.5px var(--ink); position: relative; z-index: 1; }
+.lrow .mk-chapter:hover, .lrow .mk-chapter.lit { transform: rotate(45deg) scale(1.2); }
+.lrow .mk-poster:hover, .lrow .mk-poster.lit { box-shadow: inset 0 0 0 2px var(--pres), 0 0 0 2px var(--sheet), 0 0 0 3.5px var(--ink); }
+.lrow .mk.rel { box-shadow: 0 0 0 2px var(--sheet), 0 0 0 3.5px var(--ink-3); }
+.lrow .mk-poster.rel { box-shadow: inset 0 0 0 2px var(--pres), 0 0 0 2px var(--sheet), 0 0 0 3.5px var(--ink-3); }
+
+.lexp { background: var(--wash); border-top: 1px dashed var(--rule-2); padding: 18px 20px 22px 38px; }
+.lexp .pdesc { margin: 0; max-width: 78ch; color: var(--ink); }
+.lexp .pmeta { margin: 6px 0 0; color: var(--ink-2); font-size: 13px; max-width: 90ch; }
+.lexp .pmeta .linkbtn { color: var(--ink-2); }
+.lexp .dlist { margin-top: 14px; }
+
+.intro .lrow .mk { animation: mkin .42s cubic-bezier(.2,.7,.3,1) both; animation-delay: calc(var(--i, 0) * 55ms + 80ms); }
+@keyframes mkin { from { opacity: 0; transform: scale(.2); } to { opacity: 1; } }
+.intro .lrow .mk-chapter { animation-name: mkin-d; }
+@keyframes mkin-d { from { opacity: 0; transform: rotate(45deg) scale(.2); } to { opacity: 1; transform: rotate(45deg) scale(.86); } }
+
+/* ---------- deliverable rows (shared) ---------- */
+.dlist { list-style: none; margin: 0; padding: 0; }
+.ditem {
+  appearance: none; width: 100%; background: none; border: 0; text-align: left;
+  display: grid; grid-template-columns: 96px 16px minmax(0, 1fr) 104px; column-gap: 14px; align-items: baseline;
+  padding: 10px 8px; border-radius: 6px;
+}
+.ditem:hover, .ditem.lit { background: var(--hover); }
+.ditem .d-date { color: var(--ink-2); font-size: 13px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.ditem .d-mark { align-self: start; padding-top: 5px; }
+.ditem .d-title { font-family: var(--serif); font-size: 15.5px; line-height: 1.38; font-weight: 450; display: block; text-wrap: pretty; }
+.ditem .d-title.none { font-family: var(--sans); font-size: 14px; font-style: italic; color: var(--ink-3); font-weight: 400; }
+.ditem .d-venue { display: block; margin-top: 2px; color: var(--ink-2); font-size: 13px; }
+.ditem .d-venue i, .journal { font-family: var(--serif); font-style: italic; font-size: 13.5px; }
+.ditem .d-auth { display: block; margin-top: 1px; color: var(--ink-3); font-size: 12.5px; }
+.ditem .d-fmt { color: var(--ink-2); font-size: 13px; text-align: right; }
+.dlist > li + li .ditem { border-top: 0; }
+.lexp .ditem { padding-left: 0; padding-right: 0; border-radius: 0; }
+.lexp .ditem:hover, .lexp .ditem.lit { background: none; }
+.lexp .ditem:hover .d-title, .lexp .ditem.lit .d-title { text-decoration: underline; text-underline-offset: 3px; text-decoration-color: var(--rule-2); }
+
+/* register */
+.register .rhead, .register .ditem { grid-template-columns: 104px 16px minmax(0, 1fr) 96px 208px; }
+.register .rhead { display: grid; column-gap: 14px; padding: 12px 24px 10px; border-bottom: 1px solid var(--rule); color: var(--ink-2); font-size: 12.5px; }
+.register .rhead .r { text-align: right; }
+.register .dlist { padding: 6px 16px 12px; }
+.register .ditem { padding: 12px 8px; }
+.register .dlist > li + li { border-top: 1px solid var(--rule); }
+.register .d-proj { color: var(--ink-2); font-size: 13px; line-height: 1.35; }
+.register .d-fmt { text-align: left; }
+.more { padding: 4px 24px 22px; }
+
+/* ---------- summary ---------- */
+.summary { padding: 30px 32px 40px; display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: 46px 56px; }
+.panel { grid-column: span 6; min-width: 0; }
+.panel.w8 { grid-column: span 7; }
+.panel.w4 { grid-column: span 5; }
+.panel h2 { margin: 0; font-size: 16px; line-height: 1.3; font-weight: 620; letter-spacing: -0.005em; }
+.panel .lede { margin: 4px 0 18px; color: var(--ink-2); font-size: 13px; max-width: 70ch; }
+.panel .foot { margin: 12px 0 0; color: var(--ink-3); font-size: 12.5px; max-width: 72ch; }
+.phead { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; }
+.legend { display: flex; flex-wrap: wrap; gap: 4px 16px; color: var(--ink-2); font-size: 12.5px; }
+.legend span { display: inline-flex; align-items: center; gap: 6px; }
+.sw { display: inline-block; width: 10px; height: 10px; border-radius: 2px; }
+.sw.pub { background: var(--pub); } .sw.pres { background: var(--pres); }
+
+.ychart { display: grid; grid-template-columns: repeat(9, minmax(0, 1fr)); align-items: end; height: 228px; border-bottom: 1px solid var(--rule-2); position: relative; }
+.ychart .grid { position: absolute; inset: 0 0 0 0; pointer-events: none; }
+.ychart .grid div { position: absolute; left: 0; right: 0; border-top: 1px solid var(--rule); }
+.ychart .grid span { position: absolute; right: 100%; transform: translate(-6px, -50%); font-size: 11.5px; color: var(--ink-3); font-variant-numeric: tabular-nums; }
+.ycol { position: relative; height: 100%; display: flex; flex-direction: column; justify-content: flex-end; align-items: center; outline-offset: 2px; }
+.ycol .tot { font-size: 12.5px; font-weight: 600; margin-bottom: 4px; font-variant-numeric: tabular-nums; }
+.ycol .stack { width: 24px; display: flex; flex-direction: column; gap: 2px; }
+.ycol .seg.pub { background: var(--pub); }
+.ycol .seg.pres { background: var(--pres); }
+.ycol .seg:first-child { border-radius: 4px 4px 0 0; }
+.ycol:hover .stack, .ycol:focus-visible .stack { filter: brightness(1.08); }
+.yaxis { display: grid; grid-template-columns: repeat(9, minmax(0, 1fr)); margin-top: 7px; color: var(--ink-2); font-size: 12.5px; text-align: center; font-variant-numeric: tabular-nums; }
+.ywrap { padding-left: 26px; }
+
+.bars { list-style: none; margin: 0; padding: 0; }
+.bars li + li { border-top: 1px solid var(--rule); }
+.brow {
+  appearance: none; background: none; border: 0; width: 100%; text-align: left;
+  display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr) 40px; gap: 14px; align-items: center; padding: 8px 4px;
+}
+.brow.split { grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr) 34px 38px; }
+.brow:hover { background: var(--hover); }
+.brow .bl { font-size: 13.5px; line-height: 1.35; }
+.brow .bl small { display: block; color: var(--ink-3); font-size: 12px; }
+.brow .bv { text-align: right; font-variant-numeric: tabular-nums; font-size: 13.5px; }
+.brow .bv.muted { color: var(--ink-2); }
+.track { display: flex; gap: 2px; height: 10px; }
+.track i { display: block; height: 100%; }
+.track i:last-child { border-radius: 0 3px 3px 0; }
+.track i.pub { background: var(--pub); } .track i.pres { background: var(--pres); } .track i.other { background: var(--rule-2); }
+.bhead { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr) 34px 38px; gap: 14px; padding: 0 4px 6px; color: var(--ink-3); font-size: 12px; }
+.bhead span:nth-child(n+3) { text-align: right; }
+
+.gaps { list-style: none; margin: 0; padding: 0; }
+.gaps li + li { border-top: 1px solid var(--rule); }
+.gaps .brow { grid-template-columns: minmax(0, 1fr) auto; }
+.gaps .gcount { display: flex; align-items: center; gap: 3px; flex-wrap: wrap; justify-content: flex-end; max-width: 150px; }
+.tbl { width: 100%; border-collapse: collapse; font-size: 13px; }
+.tbl th, .tbl td { text-align: left; padding: 7px 10px 7px 0; border-bottom: 1px solid var(--rule); vertical-align: top; }
+.tbl th { color: var(--ink-2); font-weight: 550; font-size: 12.5px; }
+.tbl td.n, .tbl th.n { text-align: right; font-variant-numeric: tabular-nums; }
+
+/* ---------- data quality ---------- */
+.quality { padding: 30px 32px 44px; }
+.qintro { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 32px 56px; padding-bottom: 28px; border-bottom: 1px solid var(--rule); }
+.qintro h2 { margin: 0 0 6px; font-size: 21px; line-height: 1.25; font-weight: 620; letter-spacing: -0.01em; }
+.qintro p { margin: 0 0 10px; color: var(--ink-2); max-width: 66ch; }
+.meter { height: 8px; border-radius: 4px; background: var(--rule); overflow: hidden; margin: 14px 0 6px; max-width: 420px; }
+.meter i { display: block; height: 100%; background: var(--ink-2); border-radius: 4px; }
+.qsec { padding-top: 28px; }
+.qsec > h3 { margin: 0 0 4px; font-size: 16px; font-weight: 620; }
+.qsec > p { margin: 0 0 10px; color: var(--ink-2); font-size: 13px; max-width: 76ch; }
+.qitem + .qitem { border-top: 1px solid var(--rule); }
+.qrow {
+  appearance: none; background: none; border: 0; width: 100%; text-align: left;
+  display: grid; grid-template-columns: 54px minmax(0, 1fr) auto; gap: 16px; align-items: baseline; padding: 11px 4px;
+}
+.qrow:hover { background: var(--hover); }
+.qrow .qc { font-size: 18px; font-weight: 620; text-align: right; font-variant-numeric: tabular-nums; }
+.qrow .ql { font-weight: 550; }
+.qrow .qe { display: block; color: var(--ink-2); font-size: 13px; font-weight: 400; margin-top: 1px; }
+.qrow .qt { color: var(--ink-2); font-size: 13px; white-space: nowrap; }
+.qrow[aria-expanded="true"] .qt::after { content: " (hide)"; }
+.qrecs { padding: 2px 4px 16px 74px; }
+.qrecs .tbl td:first-child { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-size: 12px; color: var(--ink-2); white-space: nowrap; }
+.qrecs .tbl button { appearance: none; background: none; border: 0; padding: 0; text-align: left; font-family: var(--serif); font-size: 14px; line-height: 1.35; }
+.qrecs .tbl button:hover { text-decoration: underline; text-underline-offset: 3px; }
+.qrecs .tbl .val { color: var(--ink-2); }
+.variants { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 48px; }
+.vitem { padding: 10px 0; border-top: 1px solid var(--rule); }
+.vitem .vn { font-weight: 550; }
+.vitem .vn small { color: var(--ink-3); font-weight: 400; margin-left: 6px; font-size: 12.5px; }
+.vitem ul { list-style: none; margin: 3px 0 0; padding: 0; color: var(--ink-2); font-size: 13px; }
+.vitem li { display: flex; justify-content: space-between; gap: 12px; }
+.vitem li span:last-child { color: var(--ink-3); font-variant-numeric: tabular-nums; }
+.fields td:first-child { font-weight: 550; white-space: nowrap; }
+.fields td { padding-top: 9px; padding-bottom: 9px; }
+.fields td:nth-child(3) { color: var(--ink-2); }
+
+/* ---------- tooltip ---------- */
+#tip {
+  position: fixed; z-index: 60; pointer-events: none; max-width: 340px;
+  padding: 10px 12px; border-radius: 8px; background: var(--sheet); color: var(--ink);
+  border: 1px solid var(--rule-2); box-shadow: var(--shadow); font-size: 13px;
+}
+#tip .t-top { display: flex; align-items: center; gap: 7px; color: var(--ink-2); font-size: 12.5px; }
+#tip .t-title { display: block; margin-top: 4px; font-family: var(--serif); font-size: 14.5px; line-height: 1.35; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+#tip .t-venue { display: block; margin-top: 3px; color: var(--ink-2); font-size: 12.5px; }
+#tip .t-rows { margin: 6px 0 0; display: grid; grid-template-columns: auto auto; gap: 2px 18px; }
+#tip .t-rows dt { display: flex; align-items: center; gap: 7px; color: var(--ink-2); }
+#tip .t-rows dd { margin: 0; text-align: right; font-weight: 600; font-variant-numeric: tabular-nums; }
+#tip .t-head { font-weight: 620; }
+
+/* ---------- drawer ---------- */
+#scrim { position: fixed; inset: 0; background: var(--scrim); z-index: 40; opacity: 0; transition: opacity .18s ease; }
+#scrim.on { opacity: 1; }
+#drawer {
+  position: fixed; z-index: 50; top: 0; right: 0; bottom: 0; width: min(560px, 100vw);
+  background: var(--sheet); box-shadow: var(--shadow); border-left: 1px solid var(--rule-2);
+  display: flex; flex-direction: column; transform: translateX(16px); opacity: 0; transition: transform .2s ease, opacity .2s ease;
+}
+#drawer.on { transform: none; opacity: 1; }
+#drawer[hidden], #scrim[hidden] { display: none; }
+.dr-bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 18px 14px 28px; border-bottom: 1px solid var(--rule); }
+.dr-kind { display: flex; align-items: center; gap: 9px; color: var(--ink-2); font-size: 13px; }
+.dr-kind b { color: var(--ink); font-weight: 600; }
+.dr-kind .sep { width: 1px; height: 14px; background: var(--rule-2); }
+.dr-close { appearance: none; border: 1px solid var(--rule-2); background: var(--sheet); width: 34px; height: 34px; border-radius: 8px; display: grid; place-items: center; }
+.dr-close:hover { border-color: var(--ink-3); }
+.dr-body { overflow-y: auto; padding: 22px 28px 40px; }
+.dr-title { margin: 0; font-family: var(--serif); font-size: 23px; line-height: 1.28; font-weight: 500; letter-spacing: -0.005em; text-wrap: pretty; }
+.dr-title.none { font-family: var(--sans); font-style: italic; color: var(--ink-3); font-size: 19px; font-weight: 400; }
+.dr-cite { margin: 8px 0 0; color: var(--ink-2); }
+.dr-cite i { font-family: var(--serif); font-size: 15px; }
+.dr-sec { margin-top: 24px; padding-top: 18px; border-top: 1px solid var(--rule); }
+.dr-sec h3 { margin: 0 0 8px; font-size: 13px; font-weight: 620; }
+.dr-people { display: flex; flex-wrap: wrap; gap: 6px 4px; margin: 0; padding: 0; list-style: none; }
+.dr-people li:not(:last-child)::after { content: ","; color: var(--ink-3); }
+.dr-people button { appearance: none; background: none; border: 0; padding: 0; color: var(--ink); text-decoration: underline; text-decoration-color: var(--rule-2); text-underline-offset: 3px; }
+.dr-people button:hover { text-decoration-color: currentColor; }
+.dr-people .amb { color: var(--ink-3); font-size: 12px; }
+.dr-abs { margin: 0; font-family: var(--serif); font-size: 15px; line-height: 1.55; color: var(--ink); max-width: 66ch; }
+.dr-dl { display: grid; grid-template-columns: 128px minmax(0, 1fr); gap: 6px 14px; margin: 0; font-size: 13.5px; }
+.dr-dl dt { color: var(--ink-2); }
+.dr-dl dd { margin: 0; overflow-wrap: anywhere; }
+.dr-dl a { color: var(--ink); text-decoration-color: var(--rule-2); text-underline-offset: 3px; }
+.dr-dl a:hover { text-decoration-color: currentColor; }
+.dr-issues { margin: 0; padding: 0; list-style: none; }
+.dr-issues li { padding: 6px 0; border-top: 1px solid var(--rule); font-size: 13.5px; }
+.dr-issues li:first-child { border-top: 0; padding-top: 0; }
+.dr-issues small { display: block; color: var(--ink-2); font-size: 12.5px; }
+.dr-body .dlist .ditem { grid-template-columns: 92px 16px minmax(0, 1fr); padding-left: 0; padding-right: 0; }
+.dr-body .dlist .d-fmt { display: none; }
+.dr-body .dlist .ditem .d-title { font-size: 14.5px; }
+.inferred { color: var(--ink-3); font-size: 12.5px; }
+
+/* ---------- responsive ---------- */
+@media (max-width: 1120px) {
+  .ledger { --cols: minmax(190px, 240px) repeat(8, minmax(38px, 1fr)) 44px 86px 98px 0; }
+  .ledger .clatest, .ledger .lhead > :last-child { display: none; }
+  .register .rhead, .register .ditem { grid-template-columns: 96px 16px minmax(0, 1fr) 84px 160px; }
+  .summary .panel, .summary .panel.w8, .summary .panel.w4 { grid-column: span 12; }
+}
+@media (max-width: 820px) {
+  .wrap { padding: 22px 16px 56px; }
+  .tabs { gap: 18px; }
+  .lgroup .gname { grid-column: 1 / -1; }
+  .ledger { --cols: repeat(8, minmax(0, 1fr)) 34px; }
+  .lgrid > .lname, .lgrid > .lkey, .lgrid > .gname, .lgrid > .lhn { grid-column: 1 / -1; }
+  .ledger .cnum, .ledger .clatest, .lhead .r { display: none !important; }
+  .lhist .lkey { padding: 14px 14px 4px; }
+  .lhead > :first-child { display: none; }
+  .lname { padding: 12px 14px 2px; min-height: 0; }
+  .lname .pa { display: inline; margin-left: 6px; }
+  .lname .pcounts { display: inline; }
+  .yc { padding: 6px 3px 10px; gap: 2px; }
+  .mk { width: 8px; height: 8px; }
+  .lexp { padding: 14px 14px 18px; }
+  .ditem, .register .ditem { grid-template-columns: 16px minmax(0, 1fr); row-gap: 2px; }
+  .ditem .d-date { grid-column: 2; grid-row: 2; }
+  .ditem .d-mark { grid-column: 1; grid-row: 1; }
+  .ditem .d-main { grid-column: 2; grid-row: 1; }
+  .ditem .d-fmt, .register .d-proj { grid-column: 2; text-align: left; font-size: 12.5px; }
+  .register .rhead { display: none; }
+  .register .dlist { padding: 4px 8px 10px; }
+  .summary, .quality { padding: 22px 16px 32px; }
+  .qintro, .variants { grid-template-columns: 1fr; }
+  .qrecs { padding-left: 4px; }
+  .dr-body { padding: 18px 18px 32px; }
+  .dr-dl { grid-template-columns: 1fr; gap: 0 0; }
+  .dr-dl dd { margin-bottom: 8px; }
+}
+.pcounts { display: none; color: var(--ink-3); font-size: 12.5px; margin-left: 6px; font-weight: 400; }
+@media (max-width: 480px) {
+  .tab .n { display: none; }
+  .tab { font-size: 13.5px; }
+  .types { gap: 10px 28px; }
+  .types .hint { display: none; }
+}
+.recent { margin-top: 34px; padding-top: 22px; border-top: 1px solid var(--rule); }
+.recent .dlist .ditem { grid-template-columns: 104px 16px minmax(0, 1fr); padding-left: 0; padding-right: 0; }
+.recent .dlist .ditem .d-fmt { display: none; }
+.recent .dlist .ditem .d-title { font-size: 14.5px; }
+.recent .dlist > li + li { border-top: 1px solid var(--rule); }
+.tailrow { display: flex; justify-content: space-between; gap: 14px; padding: 9px 4px 2px; color: var(--ink-2); font-size: 13px; }
+.tailrow span:last-child { font-variant-numeric: tabular-nums; }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important; }
+}
+@media print {
+  body { background: #fff; }
+  .controls .filters, .tabs, .toolbar .right, #tip, #drawer, #scrim { display: none !important; }
+  .sheet { border: 0; }
+}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="top">
+    <h1>Deliverables tracker</h1>
+    <p class="sub" id="sub"></p>
+  </header>
+
+  <nav class="tabs" role="tablist" aria-label="Views">
+    <button class="tab" role="tab" id="tab-projects" data-view="projects" aria-controls="view-projects">Projects<span class="n" data-count="projects"></span></button>
+    <button class="tab" role="tab" id="tab-deliverables" data-view="deliverables" aria-controls="view-deliverables">Deliverables<span class="n" data-count="deliverables"></span></button>
+    <button class="tab" role="tab" id="tab-summary" data-view="summary" aria-controls="view-summary">Summary</button>
+    <button class="tab" role="tab" id="tab-quality" data-view="quality" aria-controls="view-quality">Data quality<span class="n" data-count="quality"></span></button>
+  </nav>
+
+  <section class="controls" id="controls" aria-label="Filters">
+    <div class="filters">
+      <label class="search">
+        <span class="vh">Search</span>
+        <svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><circle cx="7" cy="7" r="5.2" stroke="currentColor" stroke-width="1.6"/><path d="M11 11l3.5 3.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+        <input id="q" type="search" placeholder="Search titles, authors, venues" autocomplete="off" spellcheck="false">
+        <kbd aria-hidden="true">/</kbd>
+      </label>
+      <label class="field">Area
+        <select id="f-area"><option value="all">All program areas</option></select>
+      </label>
+      <label class="field">Format
+        <select id="f-format">
+          <option value="all">All formats</option>
+          <option value="article">Journal article</option>
+          <option value="oral">Oral presentation</option>
+          <option value="poster">Poster</option>
+          <option value="panel">Panel</option>
+          <option value="unspecified">Presentation, format not recorded</option>
+          <option value="chapter">Book chapter</option>
+        </select>
+      </label>
+      <span class="field" role="group" aria-label="Years">Years
+        <select id="f-from" aria-label="From year"></select>
+        <span class="to">to</span>
+        <select id="f-to" aria-label="To year"></select>
+      </span>
+      <span id="chips" class="filters" style="gap:8px"></span>
+      <button class="linkbtn" id="clear" type="button" hidden>Clear filters</button>
+    </div>
+    <div class="types" id="types" role="group" aria-label="Deliverable types"></div>
+  </section>
+
+  <main>
+    <section class="view" id="view-projects" role="tabpanel" aria-labelledby="tab-projects"></section>
+    <section class="view" id="view-deliverables" role="tabpanel" aria-labelledby="tab-deliverables" hidden></section>
+    <section class="view" id="view-summary" role="tabpanel" aria-labelledby="tab-summary" hidden></section>
+    <section class="view" id="view-quality" role="tabpanel" aria-labelledby="tab-quality" hidden></section>
+  </main>
+</div>
+
+<div id="tip" role="tooltip" hidden></div>
+<div id="scrim" hidden></div>
+<aside id="drawer" role="dialog" aria-modal="true" aria-labelledby="dr-title" hidden></aside>
+
+<script type="application/json" id="tracker-data">__DATA__</script>
+<script>
+(() => {
+"use strict";
+
+/* ======================================================================
+   Data
+   ====================================================================== */
+const DATA = JSON.parse(document.getElementById("tracker-data").textContent);
+const RECORDS = DATA.records;
+const PEOPLE = DATA.people;
+const PROJECTS = DATA.projects;
+const AREAS = DATA.areas;
+const byKey = new Map(RECORDS.map(r => [r.key, r]));
+const projById = new Map(PROJECTS.map(p => [p.id, p]));
+const areaById = new Map(AREAS.map(a => [a.id, a]));
+const issueByCode = new Map(DATA.issues.map(i => [i.code, i]));
+const YEARS = [];
+for (let y = DATA.meta.years[0]; y <= DATA.meta.years[1]; y++) YEARS.push(y);
+
+const FMT = {
+  article: "Journal article", chapter: "Book chapter", oral: "Oral presentation",
+  poster: "Poster", panel: "Panel", unspecified: "Presentation, format not recorded",
+};
+const FMT_SHORT = { article: "Article", chapter: "Chapter", oral: "Oral", poster: "Poster", panel: "Panel", unspecified: "Not recorded" };
+const MARK_ORDER = { article: 0, chapter: 1, oral: 2, panel: 3, unspecified: 4, poster: 5 };
+const TYPE_DEFS = [
+  { id: "article", label: "Journal articles", one: "Journal article", mark: "article" },
+  { id: "presentation", label: "Presentations", one: "Presentation", mark: "oral" },
+  { id: "chapter", label: "Book chapters", one: "Book chapter", mark: "chapter" },
+];
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+const norm = s => (s || "").normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().replace(/[‘’]/g, "'");
+const typeOf = r => r.itemType === "journalArticle" ? "article" : r.itemType === "bookSection" ? "chapter" : "presentation";
+const isPub = r => r.itemType !== "presentation";
+const isPublished = r => r.itemType === "bookSection" || (r.itemType === "journalArticle" && (r.venue || r.doi));
+const plural = (n, one, many) => `${n.toLocaleString()} ${n === 1 ? one : (many || one + "s")}`;
+const monthYear = d => !d || !d.y ? "" : d.m ? `${MONTHS[d.m - 1]} ${d.y}` : String(d.y);
+const fmtDay = iso => { const [y, m, d] = iso.split("-").map(Number); return `${MONTHS[m - 1]} ${d}, ${y}`; };
+
+for (const r of RECORDS) {
+  r._type = typeOf(r);
+  const proj = projById.get(r.project);
+  r._area = proj.area;
+  const names = r.authors.map(id => PEOPLE[id]);
+  r._cite = names.length > 3
+    ? names.slice(0, 3).map(p => p.cite).join(", ") + ", et al."
+    : names.map(p => p.cite).join(", ");
+  r._search = norm([r.title, r.authorsRaw, names.map(p => p.display).join(" "), r.venue, r.venueRaw, r.series,
+    r.placeRaw, r.doi, r.key, proj.name, FMT[r.format], r.date.raw].join(" • "));
+}
+const ISSUE_RECORDS = RECORDS.filter(r => r.issues.some(i => i.code !== "year-only" && i.code !== "archive-grant-year"));
+
+/* ======================================================================
+   State
+   ====================================================================== */
+const state = {
+  view: "projects",
+  q: "",
+  types: new Set(["article", "presentation", "chapter"]),
+  area: "all",
+  format: "all",
+  from: null,
+  to: null,
+  person: null,
+  series: null,
+  sortProjects: "area",
+  sortDeliverables: "date-desc",
+  expanded: new Set(),
+  showAll: false,
+};
+let firstPaint = true;
+
+function terms() { return norm(state.q).split(/\s+/).filter(Boolean); }
+
+function passes(r, { ignoreType = false } = {}) {
+  if (!ignoreType && !state.types.has(r._type)) return false;
+  if (state.area !== "all" && r._area !== state.area) return false;
+  if (state.format !== "all" && r.format !== state.format) return false;
+  if (state.from || state.to) {
+    if (!r.date.y) return false;
+    if (state.from && r.date.y < state.from) return false;
+    if (state.to && r.date.y > state.to) return false;
+  }
+  if (state.person && !r.authors.includes(state.person)) return false;
+  if (state.series && r.series !== state.series) return false;
+  const t = terms();
+  if (t.length && !t.every(w => r._search.includes(w))) return false;
+  return true;
+}
+const filtered = () => RECORDS.filter(r => passes(r));
+const anyFilter = () => state.q || state.area !== "all" || state.format !== "all" || state.from || state.to ||
+  state.person || state.series || state.types.size < 3;
+
+/* ======================================================================
+   DOM helpers (all record text goes in via textContent)
+   ====================================================================== */
+function h(tag, props, ...kids) {
+  const n = document.createElement(tag);
+  if (props) for (const [k, v] of Object.entries(props)) {
+    if (v == null || v === false) continue;
+    if (k === "class") n.className = v;
+    else if (k === "text") n.textContent = v;
+    else if (k === "dataset") Object.assign(n.dataset, v);
+    else if (k.startsWith("on") && typeof v === "function") n.addEventListener(k.slice(2), v);
+    else n.setAttribute(k, v === true ? "" : v);
+  }
+  for (const kid of kids.flat(Infinity)) {
+    if (kid == null || kid === false || kid === "") continue;
+    n.append(kid instanceof Node ? kid : document.createTextNode(String(kid)));
+  }
+  return n;
+}
+const $ = id => document.getElementById(id);
+const mark = (format, extra) => h("span", { class: `mk mk-${format}${extra ? " " + extra : ""}`, "aria-hidden": "true" });
+
+/** Text with search matches wrapped in <mark>. */
+function hl(text) {
+  const t = terms();
+  if (!t.length || !text) return document.createTextNode(text || "");
+  const src = norm(text);
+  const hits = [];
+  for (const w of t) { let i = src.indexOf(w); while (i > -1) { hits.push([i, i + w.length]); i = src.indexOf(w, i + w.length); } }
+  if (!hits.length) return document.createTextNode(text);
+  hits.sort((a, b) => a[0] - b[0]);
+  const merged = [];
+  for (const s of hits) { const last = merged[merged.length - 1]; if (last && s[0] <= last[1]) last[1] = Math.max(last[1], s[1]); else merged.push(s.slice()); }
+  const frag = document.createDocumentFragment(); let pos = 0;
+  for (const [a, b] of merged) { if (a > pos) frag.append(text.slice(pos, a)); frag.append(h("mark", null, text.slice(a, b))); pos = b; }
+  if (pos < text.length) frag.append(text.slice(pos));
+  return frag;
+}
+
+function titleNode(r, cls) {
+  const placeholder = !r.title || /^untitled/i.test(r.title);
+  if (placeholder) return h("span", { class: `${cls} none` }, "No title recorded");
+  return h("span", { class: cls }, hl(r.title));
+}
+function venueNode(r) {
+  if (r.itemType === "journalArticle") {
+    if (!r.venue) return h("span", null, "No journal recorded");
+    const bits = [];
+    if (r.volume) bits.push(r.volume + (r.issue ? `(${r.issue})` : ""));
+    if (r.pages) bits.push(r.pages);
+    return h("span", null, h("i", null, hl(r.venue)), bits.length ? ", " + bits.join(", ") : "");
+  }
+  if (r.itemType === "bookSection") {
+    return h("span", null, "In ", h("i", null, hl(r.venue)), r.publisher ? `, ${r.publisher}` : "");
+  }
+  if (!r.venue) return h("span", null, r.place ? `Venue not recorded, ${r.place}` : "Venue not recorded");
+  return h("span", null, hl(r.venue), r.place ? `, ${r.place}` : "");
+}
+
+/** One deliverable as a row button. opts: { register, compactDate } */
+function ditem(r, opts = {}) {
+  const b = h("button", { class: "ditem", type: "button", dataset: { key: r.key } },
+    h("span", { class: "d-date" }, r.date.label),
+    h("span", { class: "d-mark" }, mark(r.format)),
+    h("span", { class: "d-main" },
+      titleNode(r, "d-title"),
+      h("span", { class: "d-venue" }, venueNode(r)),
+      opts.register && r._cite ? h("span", { class: "d-auth" }, hl(r._cite)) : null),
+    h("span", { class: "d-fmt" }, FMT_SHORT[r.format]),
+    opts.register ? h("span", { class: "d-proj" }, hl(projById.get(r.project).name)) : null);
+  if (opts.dateText) b.querySelector(".d-date").textContent = opts.dateText;
+  b.setAttribute("aria-label", `${r.title || "Untitled"}. ${FMT[r.format]}, ${r.date.label}. ${r.venue || "Venue not recorded"}`);
+  return b;
+}
+
+/* ======================================================================
+   Tooltip
+   ====================================================================== */
+const tip = $("tip");
+let tipFor = null;
+function showTip(target, content) {
+  tipFor = target;
+  tip.replaceChildren(content);
+  tip.hidden = false;
+  const rect = target.getBoundingClientRect();
+  const tw = tip.offsetWidth, th = tip.offsetHeight;
+  let x = rect.left + rect.width / 2 - tw / 2;
+  x = Math.max(8, Math.min(x, window.innerWidth - tw - 8));
+  let y = rect.top - th - 10;
+  if (y < 8) y = rect.bottom + 10;
+  tip.style.left = `${x}px`; tip.style.top = `${y}px`;
+}
+function hideTip() { tip.hidden = true; tipFor = null; }
+function recordTip(r) {
+  return h("div", null,
+    h("span", { class: "t-top" }, mark(r.format), `${FMT[r.format]}, ${r.date.label}`),
+    h("span", { class: "t-title" }, r.title && !/^untitled/i.test(r.title) ? r.title : "No title recorded"),
+    h("span", { class: "t-venue" }, r.venue || "Venue not recorded"));
+}
+function breakdownTip(heading, list) {
+  const c = countFormats(list);
+  const rows = [
+    ["article", "Journal articles", c.article], ["chapter", "Book chapters", c.chapter],
+    ["oral", "Oral or panel", c.oral + c.panel + c.unspecified], ["poster", "Posters", c.poster],
+  ].filter(x => x[2] > 0);
+  return h("div", null,
+    h("div", { class: "t-head" }, `${heading}: ${plural(list.length, "deliverable")}`),
+    rows.length ? h("dl", { class: "t-rows" }, rows.map(([f, l, n]) => [h("dt", null, mark(f), l), h("dd", null, n)])) : null);
+}
+function countFormats(list) {
+  const c = { article: 0, chapter: 0, oral: 0, poster: 0, panel: 0, unspecified: 0 };
+  for (const r of list) c[r.format]++;
+  return c;
+}
+document.addEventListener("mouseover", e => {
+  const m = e.target.closest("[data-tip]");
+  if (!m) { if (tipFor) hideTip(); return; }
+  if (m === tipFor) return;
+  const fn = TIP_BUILDERS[m.dataset.tip];
+  if (fn) showTip(m, fn(m));
+});
+document.addEventListener("focusin", e => {
+  const m = e.target.closest && e.target.closest("[data-tip]");
+  if (m && TIP_BUILDERS[m.dataset.tip]) showTip(m, TIP_BUILDERS[m.dataset.tip](m)); else if (tipFor) hideTip();
+});
+window.addEventListener("scroll", () => tipFor && hideTip(), { passive: true });
+const TIP_BUILDERS = {
+  rec: m => recordTip(byKey.get(m.dataset.key)),
+  year: m => {
+    const y = m.dataset.year;
+    const list = filtered().filter(r => (y === "nd" ? !r.date.y : r.date.y === +y) && (!m.dataset.project || r.project === m.dataset.project));
+    return breakdownTip(y === "nd" ? "No date" : y, list);
+  },
+};
+
+/* ======================================================================
+   Header, tabs, filter controls
+   ====================================================================== */
+function initControls() {
+  $("sub").textContent = `UMMC Telehealth Center of Excellence. A prototype built from the Zotero library export: ${DATA.meta.records} records, last updated ${fmtDay(DATA.meta.lastModified)}.`;
+  const area = $("f-area");
+  for (const a of AREAS) area.append(h("option", { value: a.id }, a.name));
+  for (const id of ["f-from", "f-to"]) {
+    const s = $(id);
+    s.append(h("option", { value: "" }, "Any"));
+    for (const y of YEARS) s.append(h("option", { value: y }, y));
+  }
+  let qTimer;
+  $("q").addEventListener("input", e => { clearTimeout(qTimer); qTimer = setTimeout(() => { state.q = e.target.value.trim(); render(); }, 120); });
+  area.addEventListener("change", e => { state.area = e.target.value; render(); });
+  $("f-format").addEventListener("change", e => { state.format = e.target.value; render(); });
+  $("f-from").addEventListener("change", e => {
+    state.from = e.target.value ? +e.target.value : null;
+    if (state.from && state.to && state.to < state.from) { state.to = state.from; $("f-to").value = state.to; }
+    render();
+  });
+  $("f-to").addEventListener("change", e => {
+    state.to = e.target.value ? +e.target.value : null;
+    if (state.from && state.to && state.from > state.to) { state.from = state.to; $("f-from").value = state.from; }
+    render();
+  });
+  $("clear").addEventListener("click", clearFilters);
+  for (const t of document.querySelectorAll(".tab")) t.addEventListener("click", () => go(t.dataset.view));
+  document.querySelector(".tabs").addEventListener("keydown", e => {
+    if (e.key !== "ArrowRight" && e.key !== "ArrowLeft") return;
+    const tabs = [...document.querySelectorAll(".tab")];
+    const i = tabs.indexOf(document.activeElement);
+    if (i < 0) return;
+    const next = tabs[(i + (e.key === "ArrowRight" ? 1 : tabs.length - 1)) % tabs.length];
+    next.focus(); go(next.dataset.view);
+  });
+  document.addEventListener("keydown", e => {
+    if (e.key === "/" && !/^(INPUT|SELECT|TEXTAREA)$/.test(document.activeElement.tagName) && !drawerOpen()) {
+      e.preventDefault(); $("q").focus();
+    }
+    if (e.key === "Escape") { if (drawerOpen()) closeDrawer(); else if (tipFor) hideTip(); }
+  });
+  window.addEventListener("hashchange", () => { const v = viewFromHash(); if (v !== state.view) { state.view = v; render(); } });
+}
+function viewFromHash() {
+  const v = location.hash.replace(/^#\/?/, "");
+  return ["projects", "deliverables", "summary", "quality"].includes(v) ? v : "projects";
+}
+function go(view, opts = {}) {
+  state.view = view;
+  if (location.hash !== "#" + view) history.replaceState(null, "", "#" + view);
+  render();
+  if (opts.scrollTop !== false) window.scrollTo({ top: 0 });
+}
+function clearFilters() {
+  Object.assign(state, { q: "", area: "all", format: "all", from: null, to: null, person: null, series: null });
+  state.types = new Set(["article", "presentation", "chapter"]);
+  $("q").value = ""; $("f-area").value = "all"; $("f-format").value = "all"; $("f-from").value = ""; $("f-to").value = "";
+  render();
+}
+
+function renderControls() {
+  $("controls").hidden = state.view === "quality";
+  $("f-area").value = state.area;
+  $("f-format").value = state.format;
+  $("f-from").value = state.from || "";
+  $("f-to").value = state.to || "";
+  // chips for refinements set by clicking elsewhere
+  const chips = $("chips"); chips.replaceChildren();
+  if (state.person) chips.append(chip("Author", PEOPLE[state.person].display, () => { state.person = null; render(); }));
+  if (state.series) chips.append(chip("Venue", state.series, () => { state.series = null; render(); }));
+  $("clear").hidden = !anyFilter();
+
+  // type toggles show counts under every other filter
+  const pool = RECORDS.filter(r => passes(r, { ignoreType: true }));
+  const types = $("types"); types.replaceChildren();
+  for (const t of TYPE_DEFS) {
+    const list = pool.filter(r => r._type === t.id);
+    const on = state.types.has(t.id);
+    let sub = null;
+    if (t.id === "presentation") {
+      const c = countFormats(list);
+      const other = c.panel + c.unspecified;
+      sub = h("small", null, `${c.oral} oral, ${c.poster} poster${other ? `, ${other} other` : ""}`);
+    }
+    types.append(h("button", {
+      class: "type", type: "button", "aria-pressed": String(on),
+      title: on ? `Hide ${t.label.toLowerCase()}` : `Show ${t.label.toLowerCase()}`,
+      onclick: () => {
+        if (on && state.types.size === 1) state.types = new Set(["article", "presentation", "chapter"]);
+        else if (on) state.types.delete(t.id); else state.types.add(t.id);
+        render();
+      },
+    }, mark(t.mark, "big"), h("span", { class: "count" }, list.length), h("span", { class: "lab" }, list.length === 1 ? t.one : t.label, sub)));
+  }
+  types.append(h("span", { class: "hint" }, "Select a type to show or hide it."));
+}
+function chip(label, value, onRemove) {
+  return h("span", { class: "chip" }, label + ": ", h("b", null, value),
+    h("button", { type: "button", "aria-label": `Remove ${label.toLowerCase()} filter`, onclick: onRemove }, "×"));
+}
+
+function renderTabs() {
+  for (const t of document.querySelectorAll(".tab")) {
+    const sel = t.dataset.view === state.view;
+    t.setAttribute("aria-selected", String(sel));
+    t.tabIndex = sel ? 0 : -1;
+  }
+  const recs = filtered();
+  const nProj = new Set(recs.map(r => r.project)).size;
+  document.querySelector('[data-count="projects"]').textContent = nProj;
+  document.querySelector('[data-count="deliverables"]').textContent = recs.length;
+  document.querySelector('[data-count="quality"]').textContent = ISSUE_RECORDS.length;
+  for (const v of ["projects", "deliverables", "summary", "quality"]) $("view-" + v).hidden = v !== state.view;
+}
+
+/* ======================================================================
+   Projects view: the ledger
+   ====================================================================== */
+function projectStats(list) {
+  const dated = list.filter(r => r.date.y).sort((a, b) => b.date.sort.localeCompare(a.date.sort));
+  return {
+    total: list.length,
+    pubs: list.filter(isPub).length,
+    pres: list.filter(r => !isPub(r)).length,
+    latest: dated[0] || null,
+  };
+}
+function yearCells(list, opts = {}) {
+  const cells = [];
+  const byYear = new Map();
+  for (const r of list) { const k = r.date.y || "nd"; if (!byYear.has(k)) byYear.set(k, []); byYear.get(k).push(r); }
+  const keys = [...YEARS, "nd"];
+  keys.forEach((y, i) => {
+    const cls = "yc" + (y === "nd" ? " nd" : (i % 2 ? " band" : ""));
+    const cell = h("div", { class: cls });
+    if (!opts.empty) {
+      const recs = (byYear.get(y) || []).sort((a, b) => MARK_ORDER[a.format] - MARK_ORDER[b.format] || a.date.sort.localeCompare(b.date.sort));
+      for (const r of recs) {
+        const m = mark(r.format);
+        m.dataset.tip = "rec"; m.dataset.key = r.key;
+        m.style.setProperty("--i", i);
+        cell.append(m);
+      }
+    }
+    cells.push(cell);
+  });
+  return cells;
+}
+
+function renderProjects() {
+  const view = $("view-projects");
+  const recs = filtered();
+  const groups = new Map();
+  for (const r of recs) { if (!groups.has(r.project)) groups.set(r.project, []); groups.get(r.project).push(r); }
+
+  const nProj = groups.size;
+  const toolbar = h("div", { class: "toolbar" },
+    h("div", { class: "left" },
+      h("p", { class: "note" }, "The Zotero export has no project field, so each deliverable was placed in a project from its title, keywords, and author team. ",
+        h("button", { class: "linkbtn", type: "button", onclick: () => { go("quality"); requestAnimationFrame(() => $("q-fields") && $("q-fields").scrollIntoView({ block: "start" })); } }, "How to record projects properly"))),
+    h("div", { class: "right" },
+      h("label", { class: "field" }, "Sort",
+        h("select", { onchange: e => { state.sortProjects = e.target.value; render(); } },
+          [["area", "By program area"], ["total", "Most deliverables"], ["recent", "Most recent activity"], ["pubs", "Most publications"], ["name", "Name"]]
+            .map(([v, l]) => h("option", { value: v, selected: state.sortProjects === v }, l))))));
+
+  if (!recs.length) {
+    view.replaceChildren(toolbar, h("div", { class: "sheet" }, emptyState()));
+    return;
+  }
+
+  const sheet = h("div", { class: "sheet ledger" + (firstPaint && !anyFilter() ? " intro" : "") });
+
+  // histogram: deliverables per year, aligned with the ledger columns
+  const yearList = [...YEARS, "nd"].map(y => recs.filter(r => y === "nd" ? !r.date.y : r.date.y === y));
+  const max = Math.max(1, ...yearList.map(l => l.length));
+  const PLOT = 70;
+  const hist = h("div", { class: "lgrid lhist" },
+    h("div", { class: "lkey" },
+      h("h2", null, "Deliverables per year"),
+      h("ul", null,
+        h("li", null, mark("article"), "Journal article"),
+        h("li", null, mark("oral"), "Oral or panel"),
+        h("li", null, mark("chapter"), "Book chapter"),
+        h("li", null, mark("poster"), "Poster"))),
+    yearList.map((list, i) => {
+      const y = i < YEARS.length ? YEARS[i] : "nd";
+      const pubs = list.filter(isPub).length, pres = list.length - pubs;
+      const H = n => Math.max(n ? 2 : 0, Math.round((n / max) * PLOT));
+      const stack = h("div", { class: "stack" },
+        pres ? h("div", { class: "seg pres", style: `height:${H(pres)}px` }) : null,
+        pubs ? h("div", { class: "seg pub", style: `height:${H(pubs)}px` }) : null);
+      return h("div", {
+        class: "hcol" + (y === "nd" ? " nd" : (i % 2 ? " band" : "")), tabindex: list.length ? "0" : null,
+        dataset: { tip: "year", year: y }, "aria-label": `${y === "nd" ? "No date" : y}: ${list.length} deliverables, ${pubs} publications, ${pres} presentations`,
+      }, list.length ? h("span", { class: "tot" }, list.length) : null, stack, h("span", { class: "base" }));
+    }),
+    h("div", { class: "cnum" }), h("div", { class: "cnum" }), h("div", { class: "clatest" }));
+
+  const head = h("div", { class: "lgrid lhead", "aria-hidden": "true" },
+    h("div", null, "Project"),
+    YEARS.map((y, i) => h("div", { class: "yl" + (i % 2 ? " band" : "") }, y)),
+    h("div", { class: "yl nd", title: "No date recorded" }, "n.d."),
+    h("div", { class: "r" }, "Publications"),
+    h("div", { class: "r" }, "Presentations"),
+    h("div", { class: "r" }, "Latest"));
+
+  sheet.append(hist, head);
+
+  // order the projects
+  let projects = PROJECTS.filter(p => groups.has(p.id));
+  const stats = new Map(projects.map(p => [p.id, projectStats(groups.get(p.id))]));
+  const sorters = {
+    total: (a, b) => stats.get(b.id).total - stats.get(a.id).total,
+    pubs: (a, b) => stats.get(b.id).pubs - stats.get(a.id).pubs || stats.get(b.id).total - stats.get(a.id).total,
+    recent: (a, b) => ((stats.get(b.id).latest || {}).date || { sort: "" }).sort.localeCompare(((stats.get(a.id).latest || {}).date || { sort: "" }).sort),
+    name: (a, b) => a.name.localeCompare(b.name),
+    area: (a, b) => stats.get(b.id).total - stats.get(a.id).total,
+  };
+  projects.sort(sorters[state.sortProjects]);
+  const grouped = state.sortProjects === "area";
+
+  const body = h("div");
+  const appendRow = p => {
+    const list = groups.get(p.id);
+    const s = stats.get(p.id);
+    const open = state.expanded.has(p.id);
+    const row = h("div", { class: "lgrid lrow" + (open ? " open" : ""), dataset: { project: p.id } },
+      h("button", { class: "lname", type: "button", "aria-expanded": String(open), "aria-controls": `exp-${p.id}`, onclick: () => toggleProject(p.id) },
+        h("span", { class: "chev", "aria-hidden": "true" }),
+        h("span", null,
+          h("span", { class: "pn" }, p.name),
+          h("span", { class: "pcounts", "aria-hidden": "true" }, `${s.total} total`),
+          grouped ? null : h("span", { class: "pa" }, areaById.get(p.area).name),
+          h("span", { class: "vh" }, `, ${plural(s.pubs, "publication")}, ${plural(s.pres, "presentation")}`))),
+      yearCells(list),
+      h("div", { class: "cnum" + (s.pubs ? "" : " zero") }, s.pubs || "–"),
+      h("div", { class: "cnum" + (s.pres ? "" : " zero") }, s.pres || "–"),
+      h("div", { class: "clatest" }, s.latest ? monthYear(s.latest.date) : "n.d."));
+    body.append(row);
+    if (open) body.append(projectPanel(p, list));
+  };
+
+  if (grouped) {
+    for (const a of AREAS) {
+      const inArea = projects.filter(p => p.area === a.id);
+      if (!inArea.length) continue;
+      const all = inArea.flatMap(p => groups.get(p.id));
+      const pubs = all.filter(isPub).length;
+      body.append(h("div", { class: "lgrid lgroup" },
+        h("div", { class: "gname" }, a.name, h("span", null, plural(inArea.length, "project"))),
+        h("div", { class: "cnum", title: "Publications in this area" }, pubs),
+        h("div", { class: "cnum", title: "Presentations in this area" }, all.length - pubs),
+        h("div", { class: "clatest" })));
+      inArea.forEach(appendRow);
+    }
+  } else {
+    projects.forEach(appendRow);
+  }
+  sheet.append(body);
+  view.replaceChildren(toolbar, sheet);
+
+  // Hovering a mark (or a row in an open project) lights it, its twin in the
+  // other place, and other deliverables from the same work (abstract -> paper).
+  let litKey = null;
+  const unlight = () => { sheet.querySelectorAll(".lit, .rel").forEach(n => n.classList.remove("lit", "rel")); litKey = null; };
+  sheet.addEventListener("mouseover", e => {
+    const it = e.target.closest(".lexp .ditem, .lrow .mk");
+    const key = it ? it.dataset.key : null;
+    if (key === litKey) return;
+    unlight();
+    if (!key) return;
+    litKey = key;
+    sheet.querySelectorAll(`[data-key="${CSS.escape(key)}"]`).forEach(n => n.classList.add("lit"));
+    for (const k of byKey.get(key).related || [])
+      sheet.querySelectorAll(`.lrow .mk[data-key="${CSS.escape(k)}"]`).forEach(n => n.classList.add("rel"));
+  });
+  sheet.addEventListener("mouseleave", unlight);
+  sheet.addEventListener("click", e => {
+    const it = e.target.closest(".mk[data-key], .ditem[data-key]");
+    if (it) openDrawer(it.dataset.key, it);
+  });
+  if (firstPaint) setTimeout(() => sheet.classList.remove("intro"), 1400);
+}
+
+function toggleProject(id) {
+  if (state.expanded.has(id)) state.expanded.delete(id); else state.expanded.add(id);
+  const y = window.scrollY;
+  render();
+  window.scrollTo({ top: y });
+  const btn = document.querySelector(`.lrow[data-project="${id}"] .lname`);
+  if (btn) btn.focus({ preventScroll: true });
+}
+
+function topPeople(list, n) {
+  const c = new Map();
+  for (const r of list) for (const id of new Set(r.authors)) c.set(id, (c.get(id) || 0) + 1);
+  return [...c.entries()].sort((a, b) => b[1] - a[1] || PEOPLE[a[0]].last.localeCompare(PEOPLE[b[0]].last)).slice(0, n);
+}
+
+function projectPanel(p, list) {
+  const sorted = list.slice().sort((a, b) => (b.date.sort || "0").localeCompare(a.date.sort || "0"));
+  const undated = sorted.filter(r => !r.date.y), dated = sorted.filter(r => r.date.y);
+  const people = topPeople(list, 5);
+  const allForProject = RECORDS.filter(r => r.project === p.id).length;
+  return h("div", { class: "lexp", id: `exp-${p.id}` },
+    h("p", { class: "pdesc" }, p.description),
+    people.length ? h("p", { class: "pmeta" }, "Most frequent authors: ",
+      people.map(([id, n], i) => [i ? ", " : "", h("button", { class: "linkbtn", type: "button", onclick: () => filterPerson(id) }, PEOPLE[id].display), ` (${n})`])) : null,
+    list.length < allForProject ? h("p", { class: "pmeta" }, `Showing ${list.length} of ${allForProject} deliverables that match the filters.`) : null,
+    h("ol", { class: "dlist" }, [...dated, ...undated].map(r => h("li", null, ditem(r)))));
+}
+
+function filterPerson(id) { state.person = id; go("deliverables"); }
+function filterSeries(s) { state.series = s; go("deliverables"); }
+function showProject(id) {
+  closeDrawer();
+  clearFilters();
+  state.expanded.add(id);
+  go("projects", { scrollTop: false });
+  requestAnimationFrame(() => {
+    const row = document.querySelector(`.lrow[data-project="${id}"]`);
+    if (row) { row.scrollIntoView({ block: "start", behavior: "smooth" }); row.querySelector(".lname").focus({ preventScroll: true }); }
+  });
+}
+
+function emptyState() {
+  return h("div", { class: "empty" },
+    h("p", null, "No deliverables match these filters."),
+    h("button", { class: "btn", type: "button", onclick: clearFilters }, `Clear filters to see all ${RECORDS.length}`));
+}
+
+/* ======================================================================
+   Deliverables view: the register
+   ====================================================================== */
+const PAGE = 60;
+function renderDeliverables() {
+  const view = $("view-deliverables");
+  let recs = filtered();
+  const sorts = {
+    "date-desc": (a, b) => (b.date.sort || "0").localeCompare(a.date.sort || "0"),
+    "date-asc": (a, b) => (a.date.sort || "9").localeCompare(b.date.sort || "9"),
+    "added-desc": (a, b) => b.dateAdded.localeCompare(a.dateAdded) || (b.date.sort || "").localeCompare(a.date.sort || ""),
+    "title": (a, b) => (a.title || "￿").localeCompare(b.title || "￿"),
+    "project": (a, b) => projById.get(a.project).name.localeCompare(projById.get(b.project).name) || (b.date.sort || "0").localeCompare(a.date.sort || "0"),
+  };
+  recs = recs.slice().sort(sorts[state.sortDeliverables]);
+  const toolbar = h("div", { class: "toolbar" },
+    h("div", { class: "left" }, h("p", { class: "note" }, `${plural(recs.length, "deliverable")}${anyFilter() ? " match the filters" : ""}. Select one to see the full record.`)),
+    h("div", { class: "right" },
+      h("label", { class: "field" }, "Sort",
+        h("select", { onchange: e => { state.sortDeliverables = e.target.value; state.showAll = false; render(); } },
+          [["date-desc", "Newest first"], ["date-asc", "Oldest first"], ["added-desc", "Recently added to Zotero"], ["title", "Title"], ["project", "Project"]]
+            .map(([v, l]) => h("option", { value: v, selected: state.sortDeliverables === v }, l)))),
+      h("button", { class: "btn", type: "button", onclick: () => exportCSV(recs), disabled: !recs.length },
+        svgIcon("M8 2v8m0 0l-3-3m3 3l3-3M3 12.5h10"), "Export CSV")));
+
+  if (!recs.length) { view.replaceChildren(toolbar, h("div", { class: "sheet" }, emptyState())); return; }
+
+  const shown = state.showAll ? recs : recs.slice(0, PAGE);
+  const sheet = h("div", { class: "sheet register" },
+    h("div", { class: "rhead", "aria-hidden": "true" },
+      h("span", null, "Date"), h("span"), h("span", null, "Deliverable"), h("span", null, "Format"), h("span", null, "Project")),
+    h("ol", { class: "dlist" }, shown.map(r => h("li", null, ditem(r, { register: true })))),
+    recs.length > shown.length ? h("div", { class: "more" },
+      h("button", { class: "btn", type: "button", onclick: () => { state.showAll = true; render(); } }, `Show all ${recs.length}`)) : null);
+  sheet.addEventListener("click", e => { const it = e.target.closest(".ditem"); if (it) openDrawer(it.dataset.key, it); });
+  view.replaceChildren(toolbar, sheet);
+}
+function svgIcon(d) {
+  const ns = "http://www.w3.org/2000/svg";
+  const s = document.createElementNS(ns, "svg"); s.setAttribute("viewBox", "0 0 16 16"); s.setAttribute("fill", "none"); s.setAttribute("aria-hidden", "true");
+  const p = document.createElementNS(ns, "path"); p.setAttribute("d", d); p.setAttribute("stroke", "currentColor"); p.setAttribute("stroke-width", "1.6");
+  p.setAttribute("stroke-linecap", "round"); p.setAttribute("stroke-linejoin", "round"); s.append(p); return s;
+}
+
+function exportCSV(recs) {
+  const cols = [
+    ["Key", r => r.key], ["Project (inferred)", r => projById.get(r.project).name], ["Program area", r => areaById.get(r._area).name],
+    ["Item type", r => r.itemType], ["Format", r => FMT[r.format]], ["Title", r => r.title], ["Authors (as recorded)", r => r.authorsRaw],
+    ["Date", r => r.date.raw], ["Year", r => r.date.y || ""], ["Venue or journal", r => r.venue], ["Venue series", r => r.series],
+    ["Place", r => r.placeRaw], ["Volume", r => r.volume], ["Issue", r => r.issue], ["Pages", r => r.pages],
+    ["DOI", r => r.doi], ["URL", r => r.url], ["Grant year", r => r.grantYear || ""], ["PMID", r => r.pmid || ""],
+    ["Status (derived)", r => r.status], ["Data issues", r => r.issues.map(i => issueByCode.get(i.code).label).join("; ")],
+  ];
+  const esc = v => { const s = String(v ?? ""); return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
+  const lines = [cols.map(c => esc(c[0])).join(",")].concat(recs.map(r => cols.map(c => esc(c[1](r))).join(",")));
+  const blob = new Blob(["﻿" + lines.join("\r\n")], { type: "text/csv;charset=utf-8" });
+  const a = h("a", { href: URL.createObjectURL(blob), download: `coe-deliverables-${new Date().toISOString().slice(0, 10)}.csv` });
+  document.body.append(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+}
+
+/* ======================================================================
+   Summary view
+   ====================================================================== */
+function renderSummary() {
+  const view = $("view-summary");
+  const recs = filtered();
+  if (!recs.length) { view.replaceChildren(h("div", { class: "sheet" }, emptyState())); return; }
+  const wrap = h("div", { class: "sheet summary" });
+
+  // 1. per year
+  const cols = [...YEARS, "nd"].map(y => ({ y, list: recs.filter(r => y === "nd" ? !r.date.y : r.date.y === y) }));
+  const max = Math.max(...cols.map(c => c.list.length));
+  const step = max > 40 ? 20 : max > 16 ? 10 : max > 6 ? 5 : 2;
+  const top = Math.ceil(max / step) * step || step;
+  const PH = 200;
+  const chart = h("div", { class: "ychart", role: "img", "aria-label": "Deliverables per year, publications and presentations stacked" },
+    h("div", { class: "grid", "aria-hidden": "true" },
+      Array.from({ length: top / step }, (_, i) => (i + 1) * step).map(v =>
+        h("div", { style: `bottom:${(v / top) * PH}px` }, h("span", null, v)))),
+    cols.map(c => {
+      const pubs = c.list.filter(isPub).length, pres = c.list.length - pubs;
+      const H = n => Math.max(n ? 2 : 0, Math.round((n / top) * PH));
+      return h("div", { class: "ycol", tabindex: "0", dataset: { tip: "year", year: c.y },
+        "aria-label": `${c.y === "nd" ? "No date" : c.y}: ${c.list.length} deliverables, ${pubs} publications, ${pres} presentations` },
+        c.list.length ? h("span", { class: "tot" }, c.list.length) : null,
+        h("div", { class: "stack" },
+          pres ? h("div", { class: "seg pres", style: `height:${H(pres)}px` }) : null,
+          pubs ? h("div", { class: "seg pub", style: `height:${H(pubs)}px` }) : null));
+    }));
+  chart.style.height = PH + 28 + "px";
+  const tableId = "ytable";
+  const yTable = h("table", { class: "tbl", id: tableId, hidden: true },
+    h("thead", null, h("tr", null, ["Year", "Journal articles", "Book chapters", "Oral or panel", "Posters", "Total"].map((t, i) => h("th", { class: i ? "n" : null }, t)))),
+    h("tbody", null, cols.map(c => {
+      const f = countFormats(c.list);
+      return h("tr", null, h("td", null, c.y === "nd" ? "No date" : c.y), h("td", { class: "n" }, f.article), h("td", { class: "n" }, f.chapter),
+        h("td", { class: "n" }, f.oral + f.panel + f.unspecified), h("td", { class: "n" }, f.poster), h("td", { class: "n" }, c.list.length));
+    })));
+  const busiest = cols.filter(c => c.y !== "nd").slice().sort((a, b) => b.list.length - a.list.length)[0];
+  const recent = recs.slice().sort((a, b) => b.dateAdded.localeCompare(a.dateAdded) || (b.date.sort || "").localeCompare(a.date.sort || "")).slice(0, 6);
+  const recentList = h("ol", { class: "dlist" }, recent.map(r => h("li", null, ditem(r, { dateText: `Added ${fmtDay(r.dateAdded).replace(/, \d{4}$/, "")}${r.dateAdded.slice(0, 4) !== DATA.meta.lastAdded.slice(0, 4) ? ", " + r.dateAdded.slice(0, 4) : ""}` }))));
+  recentList.addEventListener("click", e => { const it = e.target.closest(".ditem"); if (it) openDrawer(it.dataset.key, it); });
+  wrap.append(h("section", { class: "panel w8" },
+    h("div", { class: "phead" },
+      h("div", null, h("h2", null, "Deliverables per year"),
+        h("p", { class: "lede" }, busiest && busiest.list.length ? `${busiest.y} was the busiest year with ${plural(busiest.list.length, "deliverable")}.` : "")),
+      h("div", { class: "legend" }, h("span", null, h("i", { class: "sw pub" }), "Publications"), h("span", null, h("i", { class: "sw pres" }), "Presentations"))),
+    h("div", { class: "ywrap" }, chart,
+      h("div", { class: "yaxis", "aria-hidden": "true" }, cols.map(c => h("span", null, c.y === "nd" ? "n.d." : c.y)))),
+    h("p", { class: "foot" },
+      `The library was last updated ${fmtDay(DATA.meta.lastModified)}, so ${YEARS[YEARS.length - 1]} is incomplete. `,
+      h("button", { class: "linkbtn", type: "button", "aria-controls": tableId, "aria-expanded": "false", onclick: e => {
+        const t = $(tableId); t.hidden = !t.hidden; e.target.setAttribute("aria-expanded", String(!t.hidden)); e.target.textContent = t.hidden ? "Show as a table" : "Hide table";
+      } }, "Show as a table")),
+    yTable,
+    h("div", { class: "recent" },
+      h("h2", null, "Recently added to Zotero"),
+      h("p", { class: "lede" }, "The newest entries in the library, so you can see what was logged since the last review."),
+      recentList)));
+
+  // 2. presented but not published
+  const gapRows = [];
+  const byProj = new Map();
+  for (const r of recs) { if (!byProj.has(r.project)) byProj.set(r.project, []); byProj.get(r.project).push(r); }
+  for (const [pid, list] of byProj) {
+    const p = projById.get(pid);
+    if (p.kind !== "research") continue;
+    const pres = list.filter(r => r.itemType === "presentation").length;
+    const published = list.filter(isPublished).length;
+    const drafts = list.filter(r => r.itemType === "journalArticle" && !isPublished(r)).length;
+    const formats = list.filter(r => r.itemType === "presentation").map(r => r.format).sort((a, b) => MARK_ORDER[a] - MARK_ORDER[b]);
+    if (pres >= 3 && published === 0) gapRows.push({ p, pres, drafts, formats, latest: projectStats(list).latest });
+  }
+  gapRows.sort((a, b) => b.pres - a.pres);
+  const typesOk = state.types.has("presentation") && state.types.has("article");
+  wrap.append(h("section", { class: "panel w4" },
+    h("h2", null, "Presented, not yet published"),
+    h("p", { class: "lede" }, "Research projects with three or more presentations and no published article. Each is a candidate for a manuscript."),
+    !typesOk ? h("p", { class: "foot" }, "Show both journal articles and presentations to see this list.") :
+      gapRows.length ? h("ul", { class: "gaps" }, gapRows.map(g => h("li", null,
+        h("button", { class: "brow", type: "button", onclick: () => showProject(g.p.id) },
+          h("span", { class: "bl" }, g.p.name,
+            h("small", null, `${plural(g.pres, "presentation")}, latest ${g.latest ? monthYear(g.latest.date) : "undated"}${g.drafts ? `. ${plural(g.drafts, "article")} recorded without a journal` : ""}`)),
+          h("span", { class: "gcount", "aria-hidden": "true" }, g.formats.map(f => mark(f))))))) :
+        h("p", { class: "foot" }, "None for the current filters.")));
+
+  // 3. program areas
+  const areaRows = AREAS.map(a => {
+    const list = recs.filter(r => r._area === a.id);
+    return { a, pubs: list.filter(isPub).length, pres: list.filter(r => !isPub(r)).length, n: list.length, projects: new Set(list.map(r => r.project)).size };
+  }).filter(x => x.n).sort((x, y) => y.n - x.n);
+  const amax = Math.max(...areaRows.map(x => x.n));
+  wrap.append(h("section", { class: "panel" },
+    h("div", { class: "phead" }, h("div", null, h("h2", null, "Output by program area"),
+      h("p", { class: "lede" }, "Select an area to filter every view.")),
+      h("div", { class: "legend" }, h("span", null, h("i", { class: "sw pub" }), "Publications"), h("span", null, h("i", { class: "sw pres" }), "Presentations"))),
+    h("div", { class: "bhead", "aria-hidden": "true" }, h("span", null, "Area"), h("span"), h("span", null, "Pub."), h("span", null, "Pres.")),
+    h("ul", { class: "bars" }, areaRows.map(x => h("li", null,
+      h("button", { class: "brow split", type: "button", onclick: () => { state.area = x.a.id; go("projects"); },
+        "aria-label": `${x.a.name}: ${x.pubs} publications, ${x.pres} presentations` },
+        h("span", { class: "bl" }, x.a.name, h("small", null, plural(x.projects, "project"))),
+        stackTrack(x.pubs, x.pres, amax),
+        h("span", { class: "bv" }, x.pubs), h("span", { class: "bv" }, x.pres)))))));
+
+  // 4. contributors
+  const pc = new Map();
+  for (const r of recs) for (const id of new Set(r.authors)) {
+    if (!pc.has(id)) pc.set(id, { pubs: 0, pres: 0 });
+    pc.get(id)[isPub(r) ? "pubs" : "pres"]++;
+  }
+  const ppl = [...pc.entries()].map(([id, c]) => ({ id, ...c, n: c.pubs + c.pres })).sort((a, b) => b.n - a.n || b.pubs - a.pubs).slice(0, 12);
+  const pmax = Math.max(1, ...ppl.map(x => x.n));
+  wrap.append(h("section", { class: "panel" },
+    h("h2", null, "Most frequent authors"),
+    h("p", { class: "lede" }, "Counted once per deliverable, with spelling variants merged. Select a name to see their deliverables."),
+    h("div", { class: "bhead", "aria-hidden": "true" }, h("span", null, "Author"), h("span"), h("span", null, "Pub."), h("span", null, "Pres.")),
+    h("ul", { class: "bars" }, ppl.map(x => h("li", null,
+      h("button", { class: "brow split", type: "button", onclick: () => filterPerson(x.id), "aria-label": `${PEOPLE[x.id].display}: ${x.pubs} publications, ${x.pres} presentations` },
+        h("span", { class: "bl" }, PEOPLE[x.id].display, PEOPLE[x.id].ambiguous ? h("small", null, PEOPLE[x.id].note || "Initials only") : null),
+        stackTrack(x.pubs, x.pres, pmax),
+        h("span", { class: "bv" }, x.pubs), h("span", { class: "bv" }, x.pres)))))));
+
+  // 5. venues and journals
+  const ranked = (list, n) => {
+    const c = new Map();
+    for (const r of list) if (r.series) c.set(r.series, (c.get(r.series) || 0) + 1);
+    const all = [...c.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+    const head = all.slice(0, n), tail = all.slice(n);
+    return { head, tailCount: tail.reduce((s, x) => s + x[1], 0), tailN: tail.length, tailMax: Math.max(0, ...tail.map(x => x[1])),
+      missing: list.filter(r => !r.series).length };
+  };
+  const pres = recs.filter(r => r.itemType === "presentation");
+  const arts = recs.filter(r => r.itemType === "journalArticle");
+  const vr = ranked(pres, 10), jr = ranked(arts, 8);
+  // The long tail is summarized in text, not drawn as a bar: an aggregate bar
+  // would out-rank the real venues and misread as one big venue.
+  const rankedPanel = (title, lede, data, cls, noun, foot) => {
+    const m = Math.max(1, ...data.head.map(x => x[1]));
+    return h("section", { class: "panel" }, h("h2", null, title), h("p", { class: "lede" }, lede),
+      data.head.length ? h("ul", { class: "bars" },
+        data.head.map(([name, n]) => h("li", null,
+          h("button", { class: "brow", type: "button", onclick: () => filterSeries(name), "aria-label": `${name}: ${n}` },
+            h("span", { class: "bl" }, cls === "pub" ? h("span", { class: "journal" }, name) : name),
+            h("span", { class: "track" }, h("i", { class: cls, style: `width:${(n / m) * 100}%` })),
+            h("span", { class: "bv" }, n))))) : h("p", { class: "foot" }, "Nothing to show for the current filters."),
+      data.tailN ? h("div", { class: "tailrow" },
+        h("span", null, `${plural(data.tailN, "other " + noun)}, ${data.tailMax === 1 ? "one each" : "one or two each"}`),
+        h("span", null, data.tailCount)) : null,
+      foot(data));
+  };
+  wrap.append(rankedPanel("Where the work is presented", "Presentations by meeting. Spelling variants of the same meeting are combined.", vr, "pres", "meeting",
+    d => d.missing ? h("p", { class: "foot" }, `${plural(d.missing, "presentation")} ha${d.missing === 1 ? "s" : "ve"} no venue recorded.`) : null));
+  wrap.append(rankedPanel("Where the work is published", "Journal articles by journal.", jr, "pub", "journal",
+    d => d.missing ? h("p", { class: "foot" }, `${plural(d.missing, "article")} ha${d.missing === 1 ? "s" : "ve"} no journal recorded.`) : null));
+
+  view.replaceChildren(wrap);
+}
+function stackTrack(a, b, max) {
+  return h("span", { class: "track", "aria-hidden": "true" },
+    a ? h("i", { class: "pub", style: `width:${(a / max) * 100}%` }) : null,
+    b ? h("i", { class: "pres", style: `width:${(b / max) * 100}%` }) : null);
+}
+
+/* ======================================================================
+   Data quality view
+   ====================================================================== */
+const qOpen = new Set();
+function renderQuality() {
+  const view = $("view-quality");
+  const wrap = h("div", { class: "sheet quality" });
+  const nIssue = ISSUE_RECORDS.length;
+  const blocking = RECORDS.filter(r => r.issues.some(i => ["no-title", "no-date", "no-authors", "no-venue", "title-suspect"].includes(i.code))).length;
+  wrap.append(h("div", { class: "qintro" },
+    h("div", null,
+      h("h2", null, `${nIssue} of ${RECORDS.length} records have something to fix`),
+      h("div", { class: "meter", role: "img", "aria-label": `${nIssue} of ${RECORDS.length} records` }, h("i", { style: `width:${(nIssue / RECORDS.length) * 100}%` })),
+      h("p", null, `${blocking} are missing a title, date, author, or venue, which keeps them out of counts and searches. The rest are quick clean-ups. Fixing them in Zotero before migration means the new system starts with accurate numbers.`)),
+    h("div", null,
+      h("p", null, "Not counted above: ", h("b", null, `${RECORDS.filter(r => r.issues.some(i => i.code === "year-only")).length} records`), " are dated by year only, and the grant year sits in the Archive Location field for ",
+        h("b", null, `${RECORDS.filter(r => r.grantYear).length} articles`), ". Both are listed below."),
+      h("p", null, "Some fixes are already applied in this prototype so the counts are usable: reversed author names are repaired, spelling variants of people and venues are merged, and each deliverable is assigned to a project."))));
+
+  for (const g of DATA.issueGroups) {
+    const items = DATA.issues.filter(i => i.group === g.id).map(i => ({ i, recs: RECORDS.filter(r => r.issues.some(x => x.code === i.code)) })).filter(x => x.recs.length);
+    if (!items.length) continue;
+    const sec = h("section", { class: "qsec" }, h("h3", null, g.label));
+    for (const { i, recs } of items) {
+      const open = qOpen.has(i.code);
+      const id = `qr-${i.code}`;
+      const row = h("div", { class: "qitem" },
+        h("button", { class: "qrow", type: "button", "aria-expanded": String(open), "aria-controls": id,
+          onclick: () => { if (qOpen.has(i.code)) qOpen.delete(i.code); else qOpen.add(i.code); const y = scrollY; render(); scrollTo({ top: y }); } },
+          h("span", { class: "qc" }, recs.length),
+          h("span", { class: "ql" }, i.label, h("span", { class: "qe" }, i.explanation)),
+          h("span", { class: "qt" }, open ? "Records" : "Show records")));
+      if (open) {
+        row.append(h("div", { class: "qrecs", id },
+          h("table", { class: "tbl" },
+            h("thead", null, h("tr", null, h("th", null, "Zotero key"), h("th", null, "Deliverable"), h("th", null, "As recorded"))),
+            h("tbody", null, recs.map(r => {
+              const iss = r.issues.find(x => x.code === i.code);
+              const label = r.title && !/^untitled/i.test(r.title) ? r.title : `No title (${r.venue || FMT[r.format]})`;
+              return h("tr", null, h("td", null, r.key),
+                h("td", null, h("button", { type: "button", onclick: e => openDrawer(r.key, e.currentTarget) }, label)),
+                h("td", { class: "val" }, iss.value || "–"));
+            })))));
+      }
+      sec.append(row);
+    }
+    wrap.append(sec);
+  }
+
+  // spelling variants
+  const pv = DATA.peopleVariants;
+  const showPeople = qOpen.has("_people") ? pv : pv.slice(0, 10);
+  wrap.append(h("section", { class: "qsec" },
+    h("h3", null, `${pv.length} people appear under more than one spelling`),
+    h("p", null, "Merged here so each person is counted once. In the new system, authors should be picked from a list of people, not typed."),
+    h("div", { class: "variants" }, showPeople.map(id => {
+      const p = PEOPLE[id];
+      return h("div", { class: "vitem" }, h("div", { class: "vn" }, p.display, h("small", null, plural(Object.keys(p.variants).length, "spelling"))),
+        h("ul", null, Object.entries(p.variants).map(([v, n]) => h("li", null, h("span", null, v), h("span", null, n)))));
+    })),
+    pv.length > 10 ? h("p", { style: "margin-top:12px" }, h("button", { class: "linkbtn", type: "button", onclick: () => { if (qOpen.has("_people")) qOpen.delete("_people"); else qOpen.add("_people"); const y = scrollY; render(); scrollTo({ top: y }); } },
+      qOpen.has("_people") ? "Show fewer" : `Show all ${pv.length}`)) : null,
+    PEOPLE["zhang-y-unresolved"] ? h("p", { style: "margin-top:10px" }, `“Zhang, Y.” appears ${RECORDS.filter(r => r.authors.includes("zhang-y-unresolved")).length} times with initials only. It could be Yunxi Zhang or Ying Zhang, so it is counted separately.`) : null));
+
+  wrap.append(h("section", { class: "qsec" },
+    h("h3", null, "Venues and journals spelled more than one way"),
+    h("p", null, "Combined here for counting. A controlled list of venues in the new system would prevent this."),
+    h("div", { class: "variants" }, DATA.venueVariants.map(v =>
+      h("div", { class: "vitem" }, h("div", { class: "vn" }, v.name, h("small", null, plural(v.total, "deliverable"))),
+        h("ul", null, Object.entries(v.variants).map(([s, n]) => h("li", null, h("span", null, s), h("span", null, n)))))))));
+
+  // what to capture in production (figures computed from the data)
+  const arts = RECORDS.filter(r => r.itemType === "journalArticle");
+  const presN = RECORDS.filter(r => r.itemType === "presentation").length;
+  const presWithGrant = RECORDS.filter(r => r.itemType === "presentation" && r.grantYear).length;
+  const drafts = arts.filter(r => !isPublished(r)).length;
+  const topVenue = DATA.venueVariants[0];
+  const groups = new Set(RECORDS.filter(r => r.workGroup != null).map(r => r.workGroup)).size;
+  const fields = [
+    ["Project", "Group deliverables by the work that produced them", "Missing. Inferred in this prototype from titles and author teams"],
+    ["Program area", "Roll projects up for reporting", "Missing. Assigned in this prototype"],
+    ["Status", "Track work in progress: planned, in preparation, submitted, accepted, published or presented",
+      `Missing. Only finished work is listed${drafts ? `, plus ${plural(drafts, "article")} with no journal` : ""}`],
+    ["Grant year", "Report outputs by budget period",
+      `Archive Location, for ${arts.filter(r => r.grantYear).length} of ${arts.length} articles and ${presWithGrant ? `${presWithGrant} of ${presN}` : "no"} presentations`],
+    ["Authors as people", "Count each person once and link to their profile", `Free text. ${DATA.peopleVariants.length} people have two or more spellings`],
+    ["Presenting author", "Credit who gave the talk", "Not recorded"],
+    ["Venue from a list", "One spelling per meeting so counts add up",
+      topVenue ? `Free text. ${topVenue.name.split(" ")[0]} is spelled ${Object.keys(topVenue.variants).length} ways` : "Free text"],
+    ["Linked deliverables", "Connect an abstract to the paper it became", `Not recorded. ${groups} groups suggested in this prototype by matching titles`],
+    ["Date precision", "Show when only the year is known", `Implicit. ${RECORDS.filter(r => r.date.precision === "year").length} records are dated by year only`],
+    ["DOI and PMID", "Link out and catch duplicates",
+      `DOI for ${arts.filter(r => r.doi).length} of ${arts.length} articles. PMID stored in Archive Location for ${RECORDS.filter(r => r.pmid).length}`],
+    ["Owner and next milestone", "Know who is responsible and what is due", "Not recorded"],
+  ];
+  wrap.append(h("section", { class: "qsec", id: "q-fields" },
+    h("h3", null, "What the production tracker should record"),
+    h("p", null, "Fields to add or tighten when this moves into the proprietary system."),
+    h("table", { class: "tbl fields" },
+      h("thead", null, h("tr", null, h("th", null, "Field"), h("th", null, "Why"), h("th", null, "In this export"))),
+      h("tbody", null, fields.map(f => h("tr", null, f.map(c => h("td", null, c))))))));
+
+  view.replaceChildren(wrap);
+}
+
+/* ======================================================================
+   Detail drawer
+   ====================================================================== */
+const drawer = $("drawer"), scrim = $("scrim");
+let lastFocus = null;
+const drawerOpen = () => !drawer.hidden;
+function openDrawer(key, from) {
+  const r = byKey.get(key);
+  if (!r) return;
+  hideTip();
+  if (!drawerOpen()) lastFocus = from || document.activeElement;
+  const p = projById.get(r.project);
+  const status = r.status;
+  const placeholder = !r.title || /^untitled/i.test(r.title);
+  const people = r.authors.map(id => PEOPLE[id]);
+
+  const meta = [];
+  const dd = (label, value) => { if (value != null && value !== "") meta.push(h("dt", null, label), h("dd", null, value)); };
+  dd("Date", r.date.label + (r.date.precision === "year" ? " (year only)" : ""));
+  if (r.itemType === "presentation") {
+    dd("Meeting", r.venue || "Not recorded");
+    dd("Place", r.placeRaw || "Not recorded");
+    dd("Format", FMT[r.format]);
+  } else if (r.itemType === "journalArticle") {
+    dd("Journal", r.venue ? h("i", { class: "journal" }, r.venue) : "Not recorded");
+    dd("Volume and issue", [r.volume, r.issue && `issue ${r.issue}`].filter(Boolean).join(", "));
+    dd("Pages", r.pages);
+  } else {
+    dd("Book", h("i", { class: "journal" }, r.venue));
+    dd("Editors", r.editors);
+    dd("Publisher", [r.publisher, r.placeRaw].filter(Boolean).join(", "));
+    dd("Pages", r.pages);
+    dd("ISBN", r.isbn);
+  }
+  if (r.doi) dd("DOI", h("a", { href: `https://doi.org/${r.doi}`, target: "_blank", rel: "noopener" }, r.doi));
+  if (r.url && !(r.doi && r.url.includes(r.doi))) dd("Link", h("a", { href: r.url, target: "_blank", rel: "noopener" }, r.url.replace(/^https?:\/\//, "")));
+  dd("Status", h("span", null, status, " ", h("span", { class: "inferred" }, "(derived)")));
+
+  const rec = [];
+  const rd = (label, value) => { if (value != null && value !== "") rec.push(h("dt", null, label), h("dd", null, value)); };
+  rd("Zotero key", r.key);
+  rd("Grant year", r.grantYear ? `Year ${r.grantYear}` : "");
+  rd("PMID", r.pmid);
+  rd("Added", fmtDay(r.dateAdded));
+  rd("Last modified", fmtDay(r.dateModified));
+  if (r.itemType === "presentation" && r.venueRaw && r.venueRaw !== r.venue) rd("Meeting as typed", r.venueRaw);
+  if (r.itemType === "journalArticle" && r.venueRaw && r.venueRaw !== r.venue) rd("Journal as typed", r.venueRaw);
+  rd("Authors as typed", r.authorsRaw || "None");
+
+  const related = (r.related || []).map(k => byKey.get(k));
+  const issues = r.issues;
+
+  const body = h("div", { class: "dr-body" },
+    h("h2", { id: "dr-title", class: "dr-title" + (placeholder ? " none" : "") }, placeholder ? "No title recorded" : r.title),
+    h("p", { class: "dr-cite" }, venueNode(r), r.date.y ? `, ${r.date.y}` : ""),
+    h("section", { class: "dr-sec" }, h("h3", null, people.length ? plural(people.length, "author") : "Authors"),
+      people.length ? h("ul", { class: "dr-people" }, people.map(pp => h("li", null,
+        h("button", { type: "button", onclick: () => { closeDrawer(); filterPerson(pp.id); } }, pp.display),
+        pp.ambiguous ? h("span", { class: "amb" }, " (initials only)") : null))) : h("p", { class: "inferred", style: "margin:0" }, "No authors recorded.")),
+    r.abstract ? abstractSection(r.abstract) : null,
+    h("section", { class: "dr-sec" }, h("h3", null, "Details"), h("dl", { class: "dr-dl" }, meta)),
+    h("section", { class: "dr-sec" }, h("h3", null, "Project"),
+      h("p", { style: "margin:0" }, h("button", { class: "linkbtn", type: "button", onclick: () => showProject(p.id), style: "color:var(--ink)" }, p.name),
+        `, ${areaById.get(p.area).name}`),
+      h("p", { class: "inferred", style: "margin:4px 0 0" }, "Inferred from the title and author team. Not recorded in Zotero.")),
+    related.length ? h("section", { class: "dr-sec" }, h("h3", null, "Same work, other deliverables"),
+      h("p", { class: "inferred", style: "margin:0 0 6px" }, "Matched by title and author team."),
+      h("ol", { class: "dlist" }, related.map(x => h("li", null, ditem(x))))) : null,
+    issues.length ? h("section", { class: "dr-sec" }, h("h3", null, "Data issues on this record"),
+      h("ul", { class: "dr-issues" }, issues.map(i => h("li", null, issueByCode.get(i.code).label, i.value ? h("small", null, i.value) : null)))) : null,
+    h("section", { class: "dr-sec" }, h("h3", null, "Record"), h("dl", { class: "dr-dl" }, rec)));
+
+  body.addEventListener("click", e => { const it = e.target.closest(".ditem"); if (it) openDrawer(it.dataset.key); });
+
+  const close = h("button", { class: "dr-close", type: "button", "aria-label": "Close", onclick: closeDrawer },
+    svgIcon("M4 4l8 8M12 4l-8 8"));
+  drawer.replaceChildren(
+    h("div", { class: "dr-bar" }, h("div", { class: "dr-kind" }, mark(r.format, "big"), h("b", null, FMT[r.format]), h("span", { class: "sep", "aria-hidden": "true" }), status), close),
+    body);
+  scrim.hidden = false; drawer.hidden = false;
+  document.body.style.overflow = "hidden";
+  requestAnimationFrame(() => { scrim.classList.add("on"); drawer.classList.add("on"); });
+  close.focus();
+}
+function abstractSection(text) {
+  const LIMIT = 520;
+  const long = text.length > LIMIT;
+  const p = h("p", { class: "dr-abs" }, long ? text.slice(0, text.lastIndexOf(" ", LIMIT)) + "…" : text);
+  const sec = h("section", { class: "dr-sec" }, h("h3", null, "Abstract"), p);
+  if (long) {
+    const b = h("button", { class: "linkbtn", type: "button", style: "margin-top:8px", "aria-expanded": "false", onclick: () => {
+      const opened = b.getAttribute("aria-expanded") === "true";
+      p.textContent = opened ? text.slice(0, text.lastIndexOf(" ", LIMIT)) + "…" : text;
+      b.setAttribute("aria-expanded", String(!opened)); b.textContent = opened ? "Show full abstract" : "Show less";
+    } }, "Show full abstract");
+    sec.append(b);
+  }
+  return sec;
+}
+function closeDrawer() {
+  if (!drawerOpen()) return;
+  drawer.classList.remove("on"); scrim.classList.remove("on");
+  document.body.style.overflow = "";
+  const done = () => { drawer.hidden = true; scrim.hidden = true; };
+  if (matchMedia("(prefers-reduced-motion: reduce)").matches) done(); else setTimeout(done, 180);
+  if (lastFocus && document.contains(lastFocus)) lastFocus.focus({ preventScroll: true });
+  lastFocus = null;
+}
+scrim.addEventListener("click", closeDrawer);
+drawer.addEventListener("keydown", e => {
+  if (e.key !== "Tab") return;
+  const f = [...drawer.querySelectorAll("button, a[href], [tabindex]:not([tabindex='-1'])")].filter(n => n.offsetParent !== null);
+  if (!f.length) return;
+  const first = f[0], last = f[f.length - 1];
+  if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+  else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+});
+
+/* ======================================================================
+   Render
+   ====================================================================== */
+function render() {
+  hideTip();
+  renderTabs();
+  renderControls();
+  if (state.view === "projects") renderProjects();
+  else if (state.view === "deliverables") renderDeliverables();
+  else if (state.view === "summary") renderSummary();
+  else renderQuality();
+  firstPaint = false;
+}
+
+state.view = viewFromHash();
+initControls();
+render();
+})();
+</script>
+</body>
+</html>
